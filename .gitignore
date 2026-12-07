@@ -6,3 +6,6 @@ out/
 .vercel
 .env*
 public/videos/demo-films
+
+# IndexNow snapshot (kept in the Actions cache)
+.indexnow/
