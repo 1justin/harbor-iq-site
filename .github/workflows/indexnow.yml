@@ -1,0 +1,58 @@
+# Sends changed pages to IndexNow. See scripts/indexnow.mjs.
+#
+# Two triggers, because pages change two ways: a merge to main, and the daily
+# rebuild that publishes date-gated blog posts without any commit.
+
+name: IndexNow
+
+on:
+  push:
+    branches: [main]
+  schedule:
+    # Several hours after the 08:00 rebuild, which GitHub often starts late.
+    - cron: "0 22 * * *"
+  workflow_dispatch: {}
+
+concurrency:
+  group: indexnow
+
+permissions:
+  contents: read
+  statuses: read
+
+jobs:
+  submit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - name: Wait for the Vercel deploy
+        if: github.event_name == 'push'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for _ in $(seq 60); do
+            state=$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/status" \
+              --jq '[.statuses[] | select(.context == "Vercel")][0].state')
+            [ "$state" = "success" ] && exit 0
+            [ "$state" = "failure" ] && break
+            sleep 15
+          done
+          echo "Vercel deploy did not succeed" >&2
+          exit 1
+
+      # The snapshot lives in the Actions cache. Keys are write-once, so each run
+      # saves a new one and restores the latest. The daily run keeps it from
+      # expiring.
+      - uses: actions/cache@v4
+        with:
+          path: .indexnow
+          key: indexnow-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: indexnow-
+
+      - run: node scripts/indexnow.mjs
